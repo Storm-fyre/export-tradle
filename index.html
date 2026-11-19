@@ -168,9 +168,12 @@
         #loader { text-align: center; display: none; margin: 40px; font-size: 1.2rem; color: #2c3e50; }
 
         /* --- TOGGLES & SETTINGS --- */
-        .settings-group { max-width: 380px; margin: 20px auto; text-align: left; background: #f8f9fa; padding: 15px 20px; border-radius: 8px; border: 1px solid #e1e4e8; }
+        .settings-group { max-width: 410px; margin: 20px auto; text-align: left; background: #f8f9fa; padding: 15px 20px; border-radius: 8px; border: 1px solid #e1e4e8; }
         .settings-group h4 { margin: 0 0 15px 0; color: #2c3e50; text-align: center; font-size: 1.05rem; }
         
+        .top-toggles-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px 16px; border-bottom: 1px solid #e1e4e8; padding-bottom: 15px; margin-bottom: 15px; }
+        .toggle-item { display: flex; align-items: center; gap: 10px; }
+
         .switch-row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
         .switch-row:last-child { margin-bottom: 0; }
         
@@ -183,6 +186,7 @@
         input:checked + .slider:before { transform: translateX(18px); }
         
         #unlimited-toggle:checked + .slider { background-color: #e67e22; }
+        #distance-hints-toggle:checked + .slider { background-color: #2980b9; }
         
         .switch-label { color: #2c3e50; font-weight: bold; cursor: pointer; user-select: none; font-size: 0.95rem; display: flex; align-items: center; flex-wrap: wrap; }
         .range-label { font-weight: normal; color: #2c3e50; font-size: 0.9rem; margin-left: 5px; margin-right: 4px; }
@@ -248,13 +252,22 @@
             <button onclick="startPracticeGame()" style="max-width: 250px; margin-bottom: 20px;">Start / Resume Game</button>
             
             <div class="settings-group">
-                <!-- Unlimited Toggle -->
-                <div class="switch-row" style="border-bottom: 1px solid #e1e4e8; padding-bottom: 15px; margin-bottom: 15px;">
-                    <label class="switch">
-                        <input type="checkbox" id="unlimited-toggle">
-                        <span class="slider"></span>
-                    </label>
-                    <label for="unlimited-toggle" class="switch-label" style="color: #e67e22; margin-left: 0;">Unlimited Guesses</label>
+                <!-- Top Practice Toggles -->
+                <div class="top-toggles-row">
+                    <div class="toggle-item">
+                        <label class="switch">
+                            <input type="checkbox" id="unlimited-toggle">
+                            <span class="slider"></span>
+                        </label>
+                        <label for="unlimited-toggle" class="switch-label" style="color: #e67e22;">Unlimited Guesses</label>
+                    </div>
+                    <div class="toggle-item">
+                        <label class="switch">
+                            <input type="checkbox" id="distance-hints-toggle" checked>
+                            <span class="slider"></span>
+                        </label>
+                        <label for="distance-hints-toggle" class="switch-label" style="color: #2980b9;">Distance Hints</label>
+                    </div>
                 </div>
 
                 <!-- Weight Classes -->
@@ -669,7 +682,8 @@ let gameState = {
     mode: 'practice',
     slot: null,
     guesses:[],
-    unlimited: false
+    unlimited: false,
+    distanceHints: true
 };
 
 // --- INITIALIZATION ---
@@ -835,11 +849,13 @@ function startCountdown() {
 function startPracticeGame() {
     const saved = Storage.getPractice();
     const unlimitedToggle = document.getElementById('unlimited-toggle').checked;
+    const distanceHintsToggle = document.getElementById('distance-hints-toggle').checked;
     
     // Check if resuming an existing practice game
     if (saved && saved.status === 'IN_PROGRESS') {
         const useUnlimited = saved.unlimited !== undefined ? saved.unlimited : unlimitedToggle;
-        initGame('practice', saved.targetIndex, null, saved.guesses, saved.lives, useUnlimited);
+        const useDistanceHints = saved.distanceHints !== undefined ? saved.distanceHints : distanceHintsToggle;
+        initGame('practice', saved.targetIndex, null, saved.guesses, saved.lives, useUnlimited, useDistanceHints);
     } else {
         // Build valid indices based on selected Weight Classes
         let activeTiers =[];
@@ -869,7 +885,7 @@ function startPracticeGame() {
         const randomPoolIndex = Math.floor(Math.random() * validIndices.length);
         const targetIdx = validIndices[randomPoolIndex];
 
-        initGame('practice', targetIdx, null,[], 5, unlimitedToggle);
+        initGame('practice', targetIdx, null,[], 5, unlimitedToggle, distanceHintsToggle);
     }
 }
 
@@ -910,7 +926,7 @@ function startRetryGame(date, slot) {
 
 // --- CORE GAME LOGIC ---
 
-function initGame(mode, targetIdx, slot = null, historicalGuesses =[], savedLives = 5, unlimited = false) {
+function initGame(mode, targetIdx, slot = null, historicalGuesses =[], savedLives = 5, unlimited = false, distanceHints = true) {
     gameState = {
         mode: mode,
         targetIndex: targetIdx,
@@ -919,7 +935,8 @@ function initGame(mode, targetIdx, slot = null, historicalGuesses =[], savedLive
         lives: savedLives,
         isGameOver: false,
         guesses:[],
-        unlimited: unlimited
+        unlimited: unlimited,
+        distanceHints: mode === 'practice' ? distanceHints : true
     };
 
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
@@ -1102,7 +1119,8 @@ function handleGuess() {
             lives: gameState.lives,
             guesses: gameState.guesses,
             targetIndex: gameState.targetIndex,
-            unlimited: gameState.unlimited
+            unlimited: gameState.unlimited,
+            distanceHints: gameState.distanceHints
         };
 
         if (gameState.mode === 'daily') {
@@ -1121,31 +1139,40 @@ function addGuessToUI(guessCountry, targetCountry) {
     const targetKey = targetCountry.name.toLowerCase();
 
     const isWinner = guessKey === targetKey;
+    const showHints = gameState.mode !== 'practice' || gameState.distanceHints !== false;
 
-    let distText = "N/A";
+    let distText = "";
     let arrowText = "";
-    let rawDist = null;
 
-    if (DISTANCES[guessKey] && DISTANCES[guessKey][targetKey] !== undefined) {
-        rawDist = Math.round(DISTANCES[guessKey][targetKey]);
-        distText = rawDist.toLocaleString() + " km";
-    }
+    if (showHints) {
+        distText = "N/A";
+        let rawDist = null;
 
-    if (rawDist !== null && rawDist === 0) {
-        arrowText = "";
-    } else {
-        if (DIRECTIONS[guessKey] && DIRECTIONS[guessKey][targetKey]) {
-            const rawDir = DIRECTIONS[guessKey][targetKey];
-            const correctDir = REVERSE_COMPASS[rawDir] || rawDir;
-            arrowText = ARROW_MAP[correctDir] || "";
+        if (DISTANCES[guessKey] && DISTANCES[guessKey][targetKey] !== undefined) {
+            rawDist = Math.round(DISTANCES[guessKey][targetKey]);
+            distText = rawDist.toLocaleString() + " km";
         }
+
+        if (rawDist !== null && rawDist === 0) {
+            arrowText = "";
+        } else {
+            if (DIRECTIONS[guessKey] && DIRECTIONS[guessKey][targetKey]) {
+                const rawDir = DIRECTIONS[guessKey][targetKey];
+                const correctDir = REVERSE_COMPASS[rawDir] || rawDir;
+                arrowText = ARROW_MAP[correctDir] || "";
+            }
+        }
+    } else {
+        arrowText = isWinner ? "✅" : "❌";
     }
 
     if (isWinner) {
         row.style.backgroundColor = "#eafaf1";
         row.style.borderColor = "#27ae60";
-        distText = "";
-        arrowText = "";
+        if (showHints) {
+            distText = "";
+            arrowText = "";
+        }
     }
 
     row.innerHTML = `<span class="history-name">${guessCountry.name}</span><span class="history-dist">${distText}</span><span class="history-dir">${arrowText}</span>`;
@@ -1173,7 +1200,8 @@ function endGame(win, isReview = false) {
             lives: gameState.lives,
             guesses: gameState.guesses,
             targetIndex: gameState.targetIndex,
-            unlimited: gameState.unlimited
+            unlimited: gameState.unlimited,
+            distanceHints: gameState.distanceHints
         };
 
         if (gameState.mode === 'daily') {
