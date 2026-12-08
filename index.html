@@ -103,7 +103,30 @@
         .total-export { font-weight: bold; color: #2c3e50; }
 
         #legend { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-bottom: 15px; min-height: 20px; }
-        .legend-item { width: 18px; height: 18px; border-radius: 3px; border: 1px solid rgba(0,0,0,0.1); cursor: pointer; }
+        .legend-item {
+            width: 18px; height: 18px; border-radius: 3px;
+            border: 1px solid rgba(0,0,0,0.15); cursor: pointer;
+            box-sizing: border-box;
+            transition: transform 0.1s ease, box-shadow 0.1s ease;
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
+        }
+        @media (hover: hover) and (pointer: fine) {
+            .legend-item:hover {
+                transform: scale(1.22);
+                box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px #2c3e50;
+                position: relative;
+                z-index: 2;
+            }
+        }
+        .legend-item:focus-visible,
+        .legend-item.active {
+            transform: scale(1.22);
+            box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px #2c3e50;
+            outline: none;
+            position: relative;
+            z-index: 2;
+        }
 
         #chart-wrapper { position: relative; width: 100%; margin-bottom: 1.5rem; overflow: hidden; border-radius: 4px; }
         #treemap-svg { width: 100%; background: #f0f0f0; display: block; user-select: none; }
@@ -172,6 +195,49 @@
         #tooltip strong { display: block; margin-bottom: 4px; color: #fff; font-size: 15px; }
         #tooltip .sub { color: #ccc; font-size: 12px; margin-bottom: 2px; }
 
+        /* Instant Category Legend Tooltip */
+        #legend-tooltip {
+            position: fixed; top: 0; left: 0;
+            display: inline-flex; align-items: center; gap: 8px;
+            background: rgba(24, 32, 42, 0.96); color: #fff;
+            padding: 7px 12px; border-radius: 6px;
+            font-size: 13px; line-height: 1.3;
+            pointer-events: none; z-index: 1100;
+            box-shadow: 0 4px 14px rgba(0,0,0,0.28);
+            max-width: min(360px, calc(100vw - 16px));
+            box-sizing: border-box;
+            opacity: 0; visibility: hidden;
+            transform: translateY(3px);
+            transition: opacity 0.08s ease, transform 0.08s ease, visibility 0.08s ease;
+            --arrow-left: 50%;
+        }
+        #legend-tooltip.visible { opacity: 1; visibility: visible; transform: translateY(0); }
+        #legend-tooltip.pos-bottom { transform: translateY(-3px); }
+        #legend-tooltip.pos-bottom.visible { transform: translateY(0); }
+        #legend-tooltip::after {
+            content: ""; position: absolute; left: var(--arrow-left);
+            transform: translateX(-50%); border: 6px solid transparent;
+        }
+        #legend-tooltip.pos-top::after { top: 100%; border-top-color: rgba(24, 32, 42, 0.96); }
+        #legend-tooltip.pos-bottom::after { bottom: 100%; border-bottom-color: rgba(24, 32, 42, 0.96); }
+        #legend-tooltip.mobile-fixed {
+            top: auto !important; bottom: 20px !important; left: 50% !important;
+            transform: translateX(-50%) translateY(6px);
+            width: max-content; max-width: calc(100vw - 24px);
+            padding: 10px 14px; font-size: 14px; border-radius: 10px;
+            pointer-events: auto; cursor: pointer;
+        }
+        #legend-tooltip.mobile-fixed.visible { transform: translateX(-50%) translateY(0); }
+        #legend-tooltip.mobile-fixed::after { display: none; }
+        .legend-tt-swatch {
+            width: 11px; height: 11px; border-radius: 3px; flex-shrink: 0;
+            border: 1px solid rgba(255,255,255,0.35);
+        }
+        .legend-tt-text { text-align: left; }
+        .legend-tt-name { font-weight: 600; color: #fff; }
+        .legend-tt-sep { color: rgba(255,255,255,0.45); margin: 0 5px; }
+        .legend-tt-pct { color: #ffd700; font-weight: 700; white-space: nowrap; }
+
         #loader { text-align: center; display: none; margin: 40px; font-size: 1.2rem; color: #2c3e50; }
 
         /* --- TOGGLES & SETTINGS --- */
@@ -224,6 +290,10 @@
             #tooltip.mobile-fixed { top: auto !important; bottom: 20px !important; left: 50% !important; transform: translateX(-50%); width: 90%; max-width: none; text-align: center; }
             .settings-group { max-width: 100%; }
             #flashbang-overlay { font-size: 1.8rem; padding: 20px; box-sizing: border-box; }
+        }
+        @media (max-width: 768px), (pointer: coarse) {
+            #legend { gap: 7px; }
+            .legend-item { width: 24px; height: 24px; border-radius: 4px; }
         }
     </style>
 </head>
@@ -410,6 +480,7 @@
 </div>
 
 <div id="tooltip"></div>
+<div id="legend-tooltip" role="tooltip" aria-hidden="true"></div>
 
 <!-- Modal for History / Finished Slot Actions -->
 <div id="action-modal">
@@ -853,6 +924,9 @@ function initTabs() {
 }
 
 function switchTab(tabName) {
+    clearActiveLegend();
+    hideTooltip();
+
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
     document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
 
@@ -1740,6 +1814,9 @@ class TreemapLayout {
 }
 
 function generateChart(data, total) {
+    clearActiveLegend();
+    hideTooltip();
+
     const svg = document.getElementById('treemap-svg'), legend = document.getElementById('legend');
     svg.innerHTML=''; legend.innerHTML='';
 
@@ -1752,9 +1829,47 @@ function generateChart(data, total) {
     }
 
     new TreemapLayout(width,height).calculate(data).forEach(sec => {
-        const l = document.createElement('div'); l.className='legend-item'; l.style.backgroundColor=sec.color;
-        l.title = sec.name;
-        l.onmouseenter=()=>highlight(sec.id); l.onmouseleave=resetHighlight;
+        const l = document.createElement('div');
+        l.className = 'legend-item';
+        l.style.backgroundColor = sec.color;
+        l.dataset.sectionId = sec.id;
+        l.setAttribute('role', 'button');
+        l.setAttribute('tabindex', '0');
+        l.setAttribute('aria-pressed', 'false');
+        l.setAttribute('aria-label', `${sec.name} (${formatSectionPct(sec.value, total)})`);
+
+        l.addEventListener('pointerenter', (e) => {
+            if (e.pointerType !== 'mouse') return;
+            legendState.hoveredId = sec.id;
+            highlight(sec.id);
+            hideTooltip();
+            showLegendTooltip(l, sec, total);
+        });
+        l.addEventListener('pointerleave', (e) => {
+            if (e.pointerType !== 'mouse') return;
+            if (legendState.hoveredId === sec.id) legendState.hoveredId = null;
+            restoreOrResetLegend();
+        });
+        l.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleLegendSelection(l, sec, total);
+        });
+        l.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                toggleLegendSelection(l, sec, total);
+            }
+        });
+        l.addEventListener('focus', () => {
+            if (!l.matches(':focus-visible')) return;
+            highlight(sec.id);
+            hideTooltip();
+            showLegendTooltip(l, sec, total);
+        });
+        l.addEventListener('blur', () => {
+            if (legendState.hoveredId !== null) return;
+            restoreOrResetLegend();
+        });
         legend.appendChild(l);
 
         const g = document.createElementNS("http://www.w3.org/2000/svg","g");
@@ -1890,10 +2005,220 @@ function generateChart(data, total) {
     });
 }
 
-function highlight(id) { document.querySelectorAll('.section-group').forEach(g => g.style.opacity = '0.1'); document.getElementById(`g-${id}`).style.opacity = '1'; }
-function resetHighlight() { document.querySelectorAll('.section-group').forEach(g => g.style.opacity = '1'); }
+const legendState = {
+    activeId: null,
+    activeData: null,
+    hoveredId: null,
+    tooltipAnchor: null
+};
+
+function formatSectionPct(value, total) {
+    if (!total || total <= 0) return '0.0%';
+    const pct = (value / total) * 100;
+    if (pct > 0 && pct < 0.1) return '<0.1%';
+    return `${pct.toFixed(1)}%`;
+}
+
+function highlight(id) {
+    document.querySelectorAll('.section-group').forEach(g => g.style.opacity = '0.1');
+    const target = document.getElementById(`g-${id}`);
+    if (target) target.style.opacity = '1';
+}
+
+function resetHighlight() {
+    document.querySelectorAll('.section-group').forEach(g => g.style.opacity = '1');
+}
+
+function showLegendTooltip(anchorEl, sec, total) {
+    const tt = document.getElementById('legend-tooltip');
+    if (!tt || !anchorEl) return;
+
+    tt.textContent = '';
+
+    const swatch = document.createElement('span');
+    swatch.className = 'legend-tt-swatch';
+    swatch.style.backgroundColor = sec.color;
+
+    const textWrap = document.createElement('span');
+    textWrap.className = 'legend-tt-text';
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'legend-tt-name';
+    nameEl.textContent = sec.name;
+
+    const sepEl = document.createElement('span');
+    sepEl.className = 'legend-tt-sep';
+    sepEl.textContent = '\u00B7';
+
+    const pctEl = document.createElement('span');
+    pctEl.className = 'legend-tt-pct';
+    pctEl.textContent = formatSectionPct(sec.value, total);
+
+    textWrap.appendChild(nameEl);
+    textWrap.appendChild(sepEl);
+    textWrap.appendChild(pctEl);
+    tt.appendChild(swatch);
+    tt.appendChild(textWrap);
+
+    legendState.tooltipAnchor = anchorEl;
+    positionLegendTooltip(anchorEl);
+}
+
+function positionLegendTooltip(anchorEl) {
+    const tt = document.getElementById('legend-tooltip');
+    if (!tt || !anchorEl) return;
+    if (anchorEl.offsetParent === null) {
+        hideLegendTooltip();
+        return;
+    }
+
+    if (window.innerWidth < 768) {
+        tt.classList.remove('pos-top', 'pos-bottom');
+        tt.classList.add('mobile-fixed', 'visible');
+        tt.setAttribute('aria-hidden', 'false');
+        tt.style.left = '';
+        tt.style.top = '';
+        return;
+    }
+
+    const rect = anchorEl.getBoundingClientRect();
+    if (rect.bottom < 0 || rect.top > window.innerHeight) {
+        tt.classList.remove('visible');
+        tt.setAttribute('aria-hidden', 'true');
+        return;
+    }
+
+    tt.classList.remove('mobile-fixed');
+    tt.style.left = '0px';
+    tt.style.top = '0px';
+
+    const ttWidth = tt.offsetWidth;
+    const ttHeight = tt.offsetHeight;
+    const margin = 8;
+    const gap = 10;
+
+    const anchorCenterX = rect.left + rect.width / 2;
+    let left = anchorCenterX - ttWidth / 2;
+    left = Math.max(margin, Math.min(left, window.innerWidth - ttWidth - margin));
+
+    let top = rect.top - ttHeight - gap;
+    let placement = 'pos-top';
+    if (top < margin) {
+        top = rect.bottom + gap;
+        placement = 'pos-bottom';
+    }
+
+    const arrowLeft = Math.max(12, Math.min(anchorCenterX - left, ttWidth - 12));
+
+    tt.classList.remove('pos-top', 'pos-bottom');
+    tt.classList.add(placement, 'visible');
+    tt.setAttribute('aria-hidden', 'false');
+    tt.style.left = `${left}px`;
+    tt.style.top = `${top}px`;
+    tt.style.setProperty('--arrow-left', `${arrowLeft}px`);
+}
+
+function hideLegendTooltip() {
+    const tt = document.getElementById('legend-tooltip');
+    if (!tt) return;
+    tt.classList.remove('visible');
+    tt.setAttribute('aria-hidden', 'true');
+    legendState.tooltipAnchor = null;
+}
+
+function restoreOrResetLegend() {
+    if (legendState.activeId !== null && legendState.activeData) {
+        highlight(legendState.activeId);
+        showLegendTooltip(legendState.activeData.el, legendState.activeData.sec, legendState.activeData.total);
+    } else {
+        resetHighlight();
+        hideLegendTooltip();
+    }
+}
+
+function clearActiveLegend() {
+    if (legendState.activeData && legendState.activeData.el) {
+        legendState.activeData.el.classList.remove('active');
+        legendState.activeData.el.setAttribute('aria-pressed', 'false');
+    }
+    legendState.activeId = null;
+    legendState.activeData = null;
+    legendState.hoveredId = null;
+    resetHighlight();
+    hideLegendTooltip();
+}
+
+function toggleLegendSelection(el, sec, total) {
+    if (legendState.activeId === sec.id) {
+        clearActiveLegend();
+        return;
+    }
+
+    if (legendState.activeData && legendState.activeData.el) {
+        legendState.activeData.el.classList.remove('active');
+        legendState.activeData.el.setAttribute('aria-pressed', 'false');
+    }
+
+    legendState.activeId = sec.id;
+    legendState.activeData = { el, sec, total };
+    el.classList.add('active');
+    el.setAttribute('aria-pressed', 'true');
+    highlight(sec.id);
+    hideTooltip();
+    showLegendTooltip(el, sec, total);
+}
+
+// Dismiss active legend selection on outside tap/click (ignoring scroll drags) or Escape
+let outsideLegendPointerStart = null;
+document.addEventListener('pointerdown', (e) => {
+    if (legendState.activeId === null) {
+        outsideLegendPointerStart = null;
+        return;
+    }
+    if (e.target.closest('.legend-item') || e.target.closest('#legend-tooltip')) {
+        outsideLegendPointerStart = null;
+        return;
+    }
+    outsideLegendPointerStart = { x: e.clientX, y: e.clientY };
+});
+
+document.addEventListener('pointerup', (e) => {
+    if (!outsideLegendPointerStart) return;
+    const dx = e.clientX - outsideLegendPointerStart.x;
+    const dy = e.clientY - outsideLegendPointerStart.y;
+    outsideLegendPointerStart = null;
+    if (Math.hypot(dx, dy) < 10 && legendState.activeId !== null) {
+        clearActiveLegend();
+    }
+});
+
+document.addEventListener('pointercancel', () => {
+    outsideLegendPointerStart = null;
+});
+
+document.getElementById('legend-tooltip').addEventListener('click', (e) => {
+    e.stopPropagation();
+    clearActiveLegend();
+});
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && legendState.activeId !== null) {
+        clearActiveLegend();
+    }
+});
+
+const repositionLegendTooltip = () => {
+    if (legendState.tooltipAnchor) {
+        positionLegendTooltip(legendState.tooltipAnchor);
+    }
+};
+window.addEventListener('resize', repositionLegendTooltip);
+window.addEventListener('scroll', repositionLegendTooltip, { passive: true });
 
 function showTooltip(e, d, t, s) {
+    if (window.innerWidth < 768 || legendState.activeId === null) {
+        hideLegendTooltip();
+    }
     const tt = document.getElementById('tooltip');
     tt.innerHTML = `<div class="sub">${s}</div><strong>${d.name}</strong><div>$${(d.value/1e6).toLocaleString()} M</div><div style="color:#ffd700">${((d.value/t)*100).toFixed(2)}%</div>`;
     tt.style.display='block';
