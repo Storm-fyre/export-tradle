@@ -1175,7 +1175,13 @@ function startReviewGame(date, slot, returnTab = 'history') {
     const gameData = Storage.getDaily(date, slot);
     if (!gameData) return;
     const targetIdx = resolveCountryIndex(gameData, date, slot);
-    initGame('review', targetIdx, slot, gameData.guesses, 0, false, true, returnTab);
+    const guesses = Array.isArray(gameData.guesses) ? gameData.guesses : [];
+    const savedLives = Number.isFinite(gameData.lives)
+        ? Math.max(0, Math.min(5, Math.trunc(gameData.lives)))
+        : (gameData.status === 'LOST'
+            ? 0
+            : Math.max(0, 5 - guesses.filter(idx => idx !== targetIdx).length));
+    initGame('review', targetIdx, slot, guesses, savedLives, false, true, returnTab);
 }
 
 function startRetryGame(date, slot, returnTab = 'history') {
