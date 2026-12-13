@@ -186,6 +186,12 @@
             box-sizing: border-box; transition: background 0.2s;
         }
         #more-info-btn:hover { background: #1565C0; }
+        #gemini-hint {
+            display: none; text-align: center; font-size: 0.9rem; color: #2c3e50;
+            background: #e8f4fd; border: 1px solid #b8daff; border-radius: 6px;
+            padding: 8px 14px; max-width: 520px; margin: 0 auto 1rem auto;
+        }
+        #gemini-hint a { color: #1976D2; font-weight: bold; }
 
         /* History List */
         #guess-history { display: flex; flex-direction: column; gap: 8px; max-width: 600px; margin: 20px auto 0 auto; }
@@ -435,6 +441,7 @@
                 <button id="next-action-btn">CONTINUE</button>
                 <a id="more-info-btn" target="_blank" rel="noopener noreferrer">More Info ↗</a>
             </div>
+            <div id="gemini-hint"></div>
 
             <div id="guess-history"></div>
         </div>
@@ -1201,6 +1208,12 @@ function initGame(mode, targetIdx, historicalGuesses = [], savedLives = 5, unlim
     const moreInfoBtn = document.getElementById('more-info-btn');
     moreInfoBtn.style.display = 'none';
     moreInfoBtn.removeAttribute('href');
+    moreInfoBtn.onclick = null;
+    const geminiHint = document.getElementById('gemini-hint');
+    geminiHint.style.display = 'none';
+    geminiHint.textContent = '';
+    cachedChartSnapshotBlob = null;
+    chartSnapshotPromise = null;
 
     if (mode === 'practice') {
         giveUpBtn.style.display = 'inline-block';
@@ -1536,10 +1549,240 @@ function endGame(win, isReview = false) {
     const infoUrl = gameState.targetCountry ? GEMINI_LINKS[gameState.targetCountry.name.toLowerCase()] : null;
     if (infoUrl) {
         moreInfoBtn.href = infoUrl;
+        moreInfoBtn.onclick = null;
+        moreInfoBtn.title = "Open curated Gemini deep-dive";
+        moreInfoBtn.style.display = 'inline-block';
+    } else if (gameState.targetCountry) {
+        moreInfoBtn.href = 'https://gemini.google.com/app';
+        moreInfoBtn.title = "Copy chart image and open Gemini";
+        moreInfoBtn.onclick = (e) => {
+            e.preventDefault();
+            openGeminiWithChart('@tradle', 'tradle');
+        };
         moreInfoBtn.style.display = 'inline-block';
     } else {
         moreInfoBtn.style.display = 'none';
         moreInfoBtn.removeAttribute('href');
+        moreInfoBtn.onclick = null;
+    }
+}
+
+let cachedChartSnapshotBlob = null;
+let chartSnapshotPromise = null;
+
+function prepareChartSnapshot() {
+    cachedChartSnapshotBlob = null;
+    chartSnapshotPromise = renderChartSnapshotPngBlob()
+        .then(blob => { cachedChartSnapshotBlob = blob; return blob; })
+        .catch(() => null);
+}
+
+function drawRoundedRectPath(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(x, y, w, h, r);
+    } else {
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+    }
+}
+
+async function renderChartSnapshotPngBlob() {
+    const svgEl = document.getElementById('treemap-svg');
+    const legendEl = document.getElementById('legend');
+    const totalEl = document.getElementById('total-export-display');
+    if (!svgEl || !svgEl.querySelector('.section-group')) return null;
+
+    const vbAttr = svgEl.getAttribute('viewBox') || '0 0 1000 500';
+    const vbParts = vbAttr.trim().split(/\s+/).map(Number);
+    const vbW = vbParts[2] || 1000;
+    const vbH = vbParts[3] || 500;
+
+    const canvasW = 1200;
+    const pad = 24;
+    const innerW = canvasW - pad * 2;
+    const svgDrawW = innerW;
+    const svgDrawH = Math.round((svgDrawW * vbH) / vbW);
+
+    const headerText = totalEl ? totalEl.textContent.trim() : '';
+    const legendItems = legendEl ? Array.from(legendEl.querySelectorAll('.legend-item')) : [];
+
+    const measureCanvas = document.createElement('canvas');
+    const mCtx = measureCanvas.getContext('2d');
+    const pillFont = '600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    mCtx.font = pillFont;
+
+    const pillPadX = 10;
+    const pillH = 24;
+    const pillGapX = 6;
+    const pillGapY = 6;
+
+    const pillRows = [];
+    let currentRow = [];
+    let currentRowW = 0;
+
+    legendItems.forEach(item => {
+        const text = item.textContent.trim();
+        const w = Math.ceil(mCtx.measureText(text).width) + pillPadX * 2;
+        const needed = currentRow.length === 0 ? w : currentRowW + pillGapX + w;
+        if (currentRow.length > 0 && needed > innerW) {
+            pillRows.push({ items: currentRow, width: currentRowW });
+            currentRow = [];
+            currentRowW = 0;
+        }
+        currentRow.push({
+            text,
+            w,
+            bg: item.style.backgroundColor || '#2c3e50',
+            fg: item.classList.contains('light-bg') ? '#1f2937' : '#ffffff'
+        });
+        currentRowW = currentRow.length === 1 ? w : currentRowW + pillGapX + w;
+    });
+    if (currentRow.length > 0) {
+        pillRows.push({ items: currentRow, width: currentRowW });
+    }
+
+    const headerH = headerText ? 34 : 0;
+    const legendH = pillRows.length > 0 ? pillRows.length * pillH + (pillRows.length - 1) * pillGapY + 14 : 0;
+    const canvasH = pad + headerH + legendH + svgDrawH + pad;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = canvasW;
+    canvas.height = canvasH;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvasW, canvasH);
+
+    let y = pad;
+    if (headerText) {
+        ctx.font = 'bold 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.fillStyle = '#2c3e50';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(headerText, canvasW / 2, y + 12);
+        y += headerH;
+    }
+
+    if (pillRows.length > 0) {
+        ctx.font = pillFont;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        pillRows.forEach(row => {
+            let x = Math.round((canvasW - row.width) / 2);
+            row.items.forEach(pill => {
+                drawRoundedRectPath(ctx, x, y, pill.w, pillH, 4);
+                ctx.fillStyle = pill.bg;
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                ctx.fillStyle = pill.fg;
+                ctx.fillText(pill.text, x + pill.w / 2, y + pillH / 2 + 0.5);
+                x += pill.w + pillGapX;
+            });
+            y += pillH + pillGapY;
+        });
+        y += 14 - pillGapY;
+    }
+
+    const svgClone = svgEl.cloneNode(true);
+    svgClone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    svgClone.setAttribute('width', svgDrawW);
+    svgClone.setAttribute('height', svgDrawH);
+    svgClone.querySelectorAll('.section-group').forEach(g => { g.style.opacity = '1'; });
+
+    const styleEl = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+    styleEl.textContent = '.node-rect{stroke:#fff;stroke-width:1px;}.node-text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;fill:#ffffff;font-weight:500;text-shadow:0 0 3px rgba(0,0,0,0.8);}.node-percent{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;fill:rgba(255,255,255,0.95);font-weight:400;text-shadow:0 0 3px rgba(0,0,0,0.8);}';
+    svgClone.insertBefore(styleEl, svgClone.firstChild);
+
+    const svgStr = new XMLSerializer().serializeToString(svgClone);
+    const svgBlob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+    const svgUrl = URL.createObjectURL(svgBlob);
+
+    try {
+        const img = await new Promise((resolve, reject) => {
+            const image = new Image();
+            image.onload = () => resolve(image);
+            image.onerror = reject;
+            image.src = svgUrl;
+        });
+        ctx.drawImage(img, pad, y, svgDrawW, svgDrawH);
+    } finally {
+        URL.revokeObjectURL(svgUrl);
+    }
+
+    return new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+}
+
+function triggerPngDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function showGeminiHint(message, showOpenLink = false) {
+    const hintEl = document.getElementById('gemini-hint');
+    hintEl.textContent = message;
+    if (showOpenLink) {
+        hintEl.appendChild(document.createTextNode(' '));
+        const a = document.createElement('a');
+        a.href = 'https://gemini.google.com/app';
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = 'Open Gemini ↗';
+        hintEl.appendChild(a);
+    }
+    hintEl.style.display = 'block';
+}
+
+async function openGeminiWithChart(skillTag, filePrefix) {
+    let copied = false;
+    let downloaded = false;
+    let blob = cachedChartSnapshotBlob;
+
+    if (!blob) {
+        try {
+            blob = chartSnapshotPromise ? await chartSnapshotPromise : await renderChartSnapshotPngBlob();
+        } catch (_) {
+            blob = null;
+        }
+    }
+
+    if (blob && navigator.clipboard && window.ClipboardItem) {
+        try {
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+            copied = true;
+        } catch (_) {}
+    }
+
+    if (!copied && blob) {
+        triggerPngDownload(blob, `${filePrefix}-chart.png`);
+        downloaded = true;
+    }
+
+    const win = window.open('https://gemini.google.com/app', '_blank', 'noopener,noreferrer');
+
+    if (copied) {
+        showGeminiHint(`Chart copied! Press Ctrl+V in Gemini and invoke ${skillTag}.`, !win);
+    } else if (downloaded) {
+        showGeminiHint(`Chart PNG downloaded! Attach it in Gemini and invoke ${skillTag}.`, !win);
+    } else {
+        showGeminiHint(`Opened Gemini — attach a chart screenshot and invoke ${skillTag}.`, !win);
     }
 }
 
@@ -1977,6 +2220,8 @@ function generateChart(data, total) {
         });
         svg.appendChild(g);
     });
+
+    prepareChartSnapshot();
 }
 
 const legendState = {
@@ -2194,6 +2439,12 @@ function launchExplorerChart(country) {
     const moreInfoBtn = document.getElementById('more-info-btn');
     moreInfoBtn.style.display = 'none';
     moreInfoBtn.removeAttribute('href');
+    moreInfoBtn.onclick = null;
+    const geminiHint = document.getElementById('gemini-hint');
+    geminiHint.style.display = 'none';
+    geminiHint.textContent = '';
+    cachedChartSnapshotBlob = null;
+    chartSnapshotPromise = null;
 
     document.getElementById('guess-history').innerHTML = '';
     document.getElementById('lives-count').textContent = "∞";
